@@ -2,7 +2,6 @@ import { createArgument, createCommand } from 'commander';
 import { z } from 'zod';
 import type { App } from '../../app';
 import { instruction } from '../../app';
-import { RateLimitError } from '../../utils/api';
 
 const createPlaylistArgs = z.object({
   playlistURL: z.string(),
@@ -39,38 +38,10 @@ const createPlaylist = (app: App) =>
             // 5. Search for each title on Spotify, collect URIs
             logger.info('Searching for tracks on Spotify...');
             const trackUris: string[] = [];
-            let baseDelayMs = 300; // start at 300ms between requests
 
             for (const title of titles) {
-              let uri: string | null = null;
-
-              while (true) {
-                try {
-                  uri = await spotifyService.searchTrack(title, accessToken);
-                  break;
-                } catch (error) {
-                  if (error instanceof RateLimitError) {
-                    logger.warn(
-                      { retryAfterMs: error.retryAfterMs },
-                      'Rate limited, waiting...',
-                    );
-                    // Honour the Retry-After AND increase base delay for all future requests
-                    baseDelayMs = Math.max(
-                      baseDelayMs * 2,
-                      error.retryAfterMs + 500,
-                    );
-                    await new Promise((resolve) =>
-                      setTimeout(resolve, error.retryAfterMs),
-                    );
-                    // don't break — retry this track
-                  } else {
-                    throw error;
-                  }
-                }
-              }
-
+              const uri = await spotifyService.searchTrack(title, accessToken);
               if (uri) trackUris.push(uri);
-              await new Promise((resolve) => setTimeout(resolve, baseDelayMs));
             }
             logger.info(
               { found: trackUris.length, total: titles.length },

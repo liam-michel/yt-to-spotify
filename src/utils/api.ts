@@ -11,6 +11,27 @@ export class RateLimitError extends Error {
   }
 }
 
+export async function withRetry<T>(
+  fn: () => Promise<T>,
+  logger: Logger,
+  maxRetries = 3,
+): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await fn();
+    } catch (error) {
+      if (error instanceof RateLimitError && attempt < maxRetries) {
+        attempt++;
+        logger.warn({ retryAfterMs: error.retryAfterMs, attempt }, 'Rate limited, retrying...');
+        await new Promise(r => setTimeout(r, error.retryAfterMs));
+      } else {
+        throw error;
+      }
+    }
+  }
+}
+
 export async function handleResponse<TSchema extends z.ZodSchema>(
   response: Response,
   schema: TSchema,

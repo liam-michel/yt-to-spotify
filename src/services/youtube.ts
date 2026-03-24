@@ -1,6 +1,6 @@
 import type { Logger } from 'pino';
 import z from 'zod';
-import { handleResponse } from '../utils/api';
+import { handleResponse, withRetry } from '../utils/api';
 export type YoutubeServiceDeps = {
   logger: Logger;
   YOUTUBE_DATA_API_KEY: string;
@@ -59,13 +59,15 @@ function getPlaylistVideos(
         url.searchParams.set('pageToken', nextPageToken);
       }
 
-      const response = await fetch(url.toString());
-      const data = await handleResponse(
-        response,
-        PlaylistResponseSchema,
-        logger,
-        'Failed to fetch playlist items',
-      );
+      const data = await withRetry(async () => {
+        const response = await fetch(url.toString());
+        return handleResponse(
+          response,
+          PlaylistResponseSchema,
+          logger,
+          'Failed to fetch playlist items',
+        );
+      }, logger);
 
       // Extract just the titles from the nested structure
       const titles = data.items.map((item) => item.snippet.title);

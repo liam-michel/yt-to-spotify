@@ -3,7 +3,7 @@ import z from 'zod';
 import http from 'http';
 import open from 'open';
 import crypto from 'crypto';
-import { handleResponse } from '../utils/api';
+import { handleResponse, withRetry } from '../utils/api';
 export type SpotifyServiceDeps = {
   logger: Logger;
   SPOTIFY_CLIENT_ID: string;
@@ -151,82 +151,64 @@ function authenticate(
 function getCurrentUserId(
   deps: SpotifyServiceDeps,
 ): SpotifyService['getCurrentUserId'] {
-  return async function (accessToken) {
-    const { logger } = deps;
-    const response = await fetch('https://api.spotify.com/v1/me', {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-    const user = await handleResponse(
-      response,
-      UserSchema,
-      logger,
-      'Failed to get current user',
-    );
-    return user.id;
-  };
+  return (accessToken) =>
+    withRetry(async () => {
+      const { logger } = deps;
+      const response = await fetch('https://api.spotify.com/v1/me', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      const user = await handleResponse(response, UserSchema, logger, 'Failed to get current user');
+      return user.id;
+    }, deps.logger);
 }
 
 function searchTrack(deps: SpotifyServiceDeps): SpotifyService['searchTrack'] {
-  return async function (title, accessToken) {
-    const { logger } = deps;
+  return (title, accessToken) =>
+    withRetry(async () => {
+      const { logger } = deps;
 
-    const url = new URL('https://api.spotify.com/v1/search');
-    url.searchParams.set('q', cleanTitle(title));
-    url.searchParams.set('type', 'track');
-    url.searchParams.set('limit', '1');
+      const url = new URL('https://api.spotify.com/v1/search');
+      url.searchParams.set('q', cleanTitle(title));
+      url.searchParams.set('type', 'track');
+      url.searchParams.set('limit', '1');
 
-    const response = await fetch(url.toString(), {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
+      const response = await fetch(url.toString(), {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
 
-    const data = await handleResponse(
-      response,
-      SearchResponseSchema,
-      logger,
-      'Failed to search for track',
-    );
-    const first = data.tracks.items[0];
+      const data = await handleResponse(response, SearchResponseSchema, logger, 'Failed to search for track');
+      const first = data.tracks.items[0];
 
-    if (!first) {
-      logger.warn({ title }, 'No track found');
-      return null;
-    }
+      if (!first) {
+        logger.warn({ title }, 'No track found');
+        return null;
+      }
 
-    return first.uri;
-  };
+      return first.uri;
+    }, deps.logger);
 }
 
 function createPlaylist(
   deps: SpotifyServiceDeps,
 ): SpotifyService['createPlaylist'] {
-  return async function (userId, name, accessToken) {
-    const { logger } = deps;
-    const url = `https://api.spotify.com/v1/me/playlists`;
-    logger.info(
-      { url, tokenPreview: accessToken.slice(0, 10) },
-      'Creating playlist request',
-    );
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ name, public: false }),
-    });
+  return (_userId, name, accessToken) =>
+    withRetry(async () => {
+      const { logger } = deps;
+      const url = `https://api.spotify.com/v1/me/playlists`;
+      logger.info({ url, tokenPreview: accessToken.slice(0, 10) }, 'Creating playlist request');
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ name, public: false }),
+      });
 
-    const playlist = await handleResponse(
-      response,
-      CreatePlaylistResponseSchema,
-      logger,
-      'Failed to create playlist',
-    );
-    logger.info(
-      { playlistUrl: playlist.external_urls.spotify },
-      'Playlist created',
-    );
-    return playlist.id;
-  };
+      const playlist = await handleResponse(response, CreatePlaylistResponseSchema, logger, 'Failed to create playlist');
+      logger.info({ playlistUrl: playlist.external_urls.spotify }, 'Playlist created');
+      return playlist.id;
+    }, deps.logger);
 }
 
 function addTracksToPlaylist(
@@ -269,11 +251,21 @@ function addTracksToPlaylist(
 // ---- Factory ----
 
 export function createSpotifyService(deps: SpotifyServiceDeps): SpotifyService {
-  return {
+  const retry = <T>(fn: () => Promise<T>) => withRetry(fn, deps.logger);
+
+  const svc = {
     authenticate: authenticate(deps),
     getCurrentUserId: getCurrentUserId(deps),
     searchTrack: searchTrack(deps),
     createPlaylist: createPlaylist(deps),
     addTracksToPlaylist: addTracksToPlaylist(deps),
+  };
+
+  return {
+    ...svc,
+    getCurrentUserId: (t) => retry(() => svc.getCurrentUserId(t)),
+    searchTrack: (title, t) => retry(() => svc.searchTrack(title, t)),
+    createPlaylist: (u, n, t) => retry(() => svc.createPlaylist(u, n, t)),
+    addTracksToPlaylist: (id, uris, t) => retry(() => svc.addTracksToPlaylist(id, uris, t)),
   };
 }
