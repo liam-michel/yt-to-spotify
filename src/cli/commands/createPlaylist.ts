@@ -39,11 +39,12 @@ const createPlaylist = (app: App) =>
             // 5. Search for each title on Spotify, collect URIs
             logger.info('Searching for tracks on Spotify...');
             const trackUris: string[] = [];
+            let baseDelayMs = 300; // start at 300ms between requests
+
             for (const title of titles) {
               let uri: string | null = null;
-              let retries = 3;
 
-              while (retries > 0) {
+              while (true) {
                 try {
                   uri = await spotifyService.searchTrack(title, accessToken);
                   break;
@@ -53,18 +54,23 @@ const createPlaylist = (app: App) =>
                       { retryAfterMs: error.retryAfterMs },
                       'Rate limited, waiting...',
                     );
+                    // Honour the Retry-After AND increase base delay for all future requests
+                    baseDelayMs = Math.max(
+                      baseDelayMs * 2,
+                      error.retryAfterMs + 500,
+                    );
                     await new Promise((resolve) =>
                       setTimeout(resolve, error.retryAfterMs),
                     );
-                    retries--;
+                    // don't break — retry this track
                   } else {
-                    throw error; // rethrow anything else
+                    throw error;
                   }
                 }
               }
 
               if (uri) trackUris.push(uri);
-              await new Promise((resolve) => setTimeout(resolve, 200)); // small delay between each request
+              await new Promise((resolve) => setTimeout(resolve, baseDelayMs));
             }
             logger.info(
               { found: trackUris.length, total: titles.length },
