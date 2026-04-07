@@ -57,6 +57,9 @@ const createPlaylist = (app: App) =>
             );
 
             // 7. Add tracks to playlist
+            // Small delay to avoid a race condition where Spotify returns 403
+            // immediately after playlist creation before ownership is established
+            await new Promise((r) => setTimeout(r, 500));
             await spotifyService.addTracksToPlaylist(
               spotifyPlaylistId,
               trackUris,

@@ -23,8 +23,11 @@ export async function withRetry<T>(
     } catch (error) {
       if (error instanceof RateLimitError && attempt < maxRetries) {
         attempt++;
-        logger.warn({ retryAfterMs: error.retryAfterMs, attempt }, 'Rate limited, retrying...');
-        await new Promise(r => setTimeout(r, error.retryAfterMs));
+        logger.warn(
+          { retryAfterMs: error.retryAfterMs, attempt },
+          'Rate limited, retrying...',
+        );
+        await new Promise((r) => setTimeout(r, error.retryAfterMs));
       } else {
         throw error;
       }
